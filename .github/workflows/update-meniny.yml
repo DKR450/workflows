@@ -64,4 +64,5 @@ jobs:
           git remote set-url origin https://x-access-token:${{ secrets.PAT_TOKEN }}@github.com/DKR450/workflows.git
           git add meniny.xml
           git commit -m "Automatická aktualizácia menín" || exit 0
+          git pull --rebase origin main
           git push origin main
