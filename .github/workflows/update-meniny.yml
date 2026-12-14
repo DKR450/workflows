@@ -2,67 +2,108 @@ name: Update Meniny RSS
 
 on:
   schedule:
-    - cron: '15 00 * * *'
+    - cron: '15 0 * * *'
       timezone: 'Europe/Bratislava'
-  workflow_dispatch:      # Umožní ručné spustenie cez GitHub UI
-  
+  workflow_dispatch:
+
+concurrency:
+  group: main-write
+  cancel-in-progress: false
+  queue: max
+
+env:
+  TZ: Europe/Bratislava
+
 jobs:
   update-rss:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
-        
-      - name: Generate RSS file
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.PAT_TOKEN }}
+
+      - name: Download name days
         run: |
-          # Získanie menín pre Slovensko
-          curl -sL https://raw.githubusercontent.com/jozefgrencik/slovak-name-days/main/data/names.json > names.json
+          curl -fsSL --retry 3 \
+            https://raw.githubusercontent.com/jozefgrencik/slovak-name-days/main/data/names.json \
+            -o "$RUNNER_TEMP/names.json"
+
           echo "Stiahnuté dáta mien."
 
       - name: Get today's date
         id: date
         run: |
-          today_day=$(date +'%d' | sed 's/^0*//')
-          today_month=$(date +'%m' | sed 's/^0*//')
-          echo "TODAY_DAY=$today_day" >> $GITHUB_OUTPUT
-          echo "TODAY_MONTH=$today_month" >> $GITHUB_OUTPUT
-        
+          read -r today_day today_month <<< "$(date '+%-d %-m')"
+
+          echo "TODAY_DAY=$today_day" >> "$GITHUB_OUTPUT"
+          echo "TODAY_MONTH=$today_month" >> "$GITHUB_OUTPUT"
+
       - name: Generate RSS file
         run: |
           today_day="${{ steps.date.outputs.TODAY_DAY }}"
           today_month="${{ steps.date.outputs.TODAY_MONTH }}"
 
-          namedays=$(cat names.json | jq -r ".[] | select(.month == $today_month and .day == $today_day) | .names[]" | paste -sd ', ')
-          if [ -z "$namedays" ]; then
-            echo "Pre dnešný deň ($today_day.$today_month) neboli nájdené žiadne meniny."
-            exit 0
-          fi
-          
-          echo '<?xml version="1.0" encoding="UTF-8" ?>' > meniny.xml
-          echo '<rss version="2.0">' >> meniny.xml
-          echo '    <channel>' >> meniny.xml
-          echo '        <title>Meniny na Slovensku</title>' >> meniny.xml
-          echo '        <link>https://github.com/DKR450/workflows/blob/main/meniny.xml</link>' >> meniny.xml
-          echo '        <description>Meniny na Slovensku pre dnešný deň</description>' >> meniny.xml
-          echo '        <language>sk</language>' >> meniny.xml
-          echo '        <item>' >> meniny.xml
-          echo '            <title>Dnes má meniny '$namedays'</title>' >> meniny.xml
-          echo '            <link>https://github.com/DKR450/workflows/blob/main/meniny.xml</link>' >> meniny.xml
-          echo '            <description>Dnes má meniny '$namedays'</description>' >> meniny.xml
-          echo '            <pubDate>'$(date -R)'</pubDate>' >> meniny.xml
-          echo '        </item>' >> meniny.xml
-          echo '    </channel>' >> meniny.xml
-          echo '</rss>' >> meniny.xml
+          namedays=$(jq -r \
+            --argjson month "$today_month" \
+            --argjson day "$today_day" \
+            '[.[] | select(.month == $month and .day == $day) | .names[]] | join(", ") | @html' \
+            "$RUNNER_TEMP/names.json")
 
+          if [ -z "$namedays" ]; then
+            echo "Pre dnešný deň neboli nájdené žiadne meniny."
+            exit 1
+          fi
+
+          cat > meniny.xml <<EOF
+          <?xml version="1.0" encoding="UTF-8" ?>
+          <rss version="2.0">
+              <channel>
+                  <title>Meniny na Slovensku</title>
+                  <link>https://github.com/DKR450/workflows/blob/main/meniny.xml</link>
+                  <description>Meniny na Slovensku pre dnešný deň</description>
+                  <language>sk</language>
+                  <item>
+                      <title>Dnes má meniny $namedays</title>
+                      <link>https://github.com/DKR450/workflows/blob/main/meniny.xml</link>
+                      <description>Dnes má meniny $namedays</description>
+                      <pubDate>$(date -R)</pubDate>
+                  </item>
+              </channel>
+          </rss>
+          EOF
 
       - name: Commit and push changes
-        env:
-          GITHUB_TOKEN: ${{ secrets.PAT_TOKEN }}
         run: |
-          git config --global user.name "github-actions"
-          git config --global user.email "actions@github.com"
-          git remote set-url origin https://x-access-token:${{ secrets.PAT_TOKEN }}@github.com/DKR450/workflows.git
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+
           git add meniny.xml
-          git commit -m "Automatická aktualizácia menín" || exit 0
-          git pull --rebase origin main
-          git push origin main
+
+          if git diff --cached --quiet; then
+            echo "Žiadne zmeny na commitnutie."
+            exit 0
+          fi
+
+          git commit -m "Automatická aktualizácia menín"
+
+          for attempt in 1 2 3 4 5; do
+            echo "Pokus o push: $attempt/5"
+
+            git pull --rebase origin main
+
+            if git push origin main; then
+              echo "Zmeny boli úspešne uložené."
+              exit 0
+            fi
+
+            if [ "$attempt" -lt 5 ]; then
+              sleep 5
+            fi
+          done
+
+          echo "Push zlyhal aj po 5 pokusoch."
+          exit 1
