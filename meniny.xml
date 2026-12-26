@@ -6,10 +6,10 @@
         <description>Meniny na Slovensku pre dnešný deň</description>
         <language>sk</language>
         <item>
-            <title>Dnes má meniny Adam, Eva</title>
+            <title>Dnes má meniny Štefan</title>
             <link>https://github.com/DKR450/workflows/blob/main/meniny.xml</link>
-            <description>Dnes má meniny Adam, Eva</description>
-            <pubDate>Thu, 24 Dec 2026 04:19:15 +0100</pubDate>
+            <description>Dnes má meniny Štefan</description>
+            <pubDate>Sat, 26 Dec 2026 04:04:33 +0100</pubDate>
         </item>
     </channel>
 </rss>
